@@ -1,0 +1,90 @@
+"""WSFEv1: ARCA's electronic invoicing web service (domestic market)."""
+
+from errors import InvoicingError
+from soap import make_client
+
+
+class WSFEError(InvoicingError):
+    pass
+
+
+def _errors(response):
+    errors = getattr(response, "Errors", None)
+    if not errors:
+        return []
+    return [f"{e.Code}: {e.Msg}" for e in (errors.Err or [])]
+
+
+def _observations(detail):
+    observations = getattr(detail, "Observaciones", None)
+    if not observations:
+        return []
+    return [f"{o.Code}: {o.Msg}" for o in (observations.Obs or [])]
+
+
+class WSFE:
+    def __init__(self, wsdl, wsaa, cuit):
+        self.client = make_client(wsdl)
+        self.wsaa = wsaa
+        self.cuit = int(cuit)
+
+    def _auth(self):
+        ticket = self.wsaa.get_ticket()
+        return {"Token": ticket["token"], "Sign": ticket["sign"], "Cuit": self.cuit}
+
+    def _check(self, response):
+        errors = _errors(response)
+        if errors:
+            raise WSFEError("; ".join(errors))
+        return response
+
+    def dummy(self):
+        """Server status. Needs no authentication."""
+        r = self.client.service.FEDummy()
+        return {"app": r.AppServer, "db": r.DbServer, "auth": r.AuthServer}
+
+    def last_authorized(self, sales_point, invoice_type):
+        r = self._check(
+            self.client.service.FECompUltimoAutorizado(
+                Auth=self._auth(), PtoVta=sales_point, CbteTipo=invoice_type
+            )
+        )
+        return int(r.CbteNro)
+
+    def max_per_request(self):
+        r = self._check(self.client.service.FECompTotXRequest(Auth=self._auth()))
+        return int(r.RegXReq)
+
+    def request_cae(self, sales_point, invoice_type, details):
+        """Asks for a CAE for each detail. Returns one result dict per detail,
+        in the same order, and raises if ARCA rejects the whole request."""
+        r = self.client.service.FECAESolicitar(
+            Auth=self._auth(),
+            FeCAEReq={
+                "FeCabReq": {
+                    "CantReg": len(details),
+                    "PtoVta": sales_point,
+                    "CbteTipo": invoice_type,
+                },
+                "FeDetReq": {"FECAEDetRequest": details},
+            },
+        )
+
+        responses = []
+        if r.FeDetResp is not None:
+            responses = r.FeDetResp.FECAEDetResponse or []
+
+        if not responses:
+            raise WSFEError("; ".join(_errors(r)) or "Empty response from WSFE")
+
+        return [
+            {
+                "number": int(d.CbteDesde),
+                "result": d.Resultado,  # "A" approved, "R" rejected
+                "cae": d.CAE or "",
+                "cae_due": d.CAEFchVto or "",
+                "observations": _observations(d),
+                "errors": _errors(r),
+            }
+            for d in responses
+        ]

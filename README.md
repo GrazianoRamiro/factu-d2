@@ -6,7 +6,47 @@ Facturador: Script para no tener que facturar manualmente
 
 Un script para facturarlos a todos. Un script para facilitarnos la vida, para quitarnos la fiaca y terminar con las manualidades.
 
-## Requirements
+## Backends
+
+FactuD2 puede emitir facturas de dos formas, según `INVOICING_BACKEND` en `.env`:
+
+- `ws` (por defecto): llama directo al web service de facturación de ARCA (WSFEv1). No depende de la UI del portal, no guarda tu clave fiscal y es gratis.
+- `rpa`: la versión original con Selenium, que entra al portal con clave fiscal.
+
+Por ahora el backend `ws` emite **Factura C** (monotributo), concepto Servicios, con el período del mes elegido.
+
+## Setup del web service (una sola vez)
+
+1. Instalá las dependencias: `pip install -r requirements.txt`
+2. Generá la clave privada y el pedido de certificado:
+   ```
+   ./tools/generate_csr.sh <TU_CUIT>
+   ```
+   Crea `certs/arca.key` (secreta, no la compartas) y `certs/arca.csr`.
+3. **Testing (homologación)**: en ARCA con clave fiscal, adherí el servicio "WSASS - Autogestión Certificados Homologación", creá un certificado pegando el contenido de `arca.csr`, guardalo como `certs/arca.crt` y autorizalo para el servicio `wsfe`.
+4. Completá `.env` (ver `.env.example`) con `ARCA_ENV=homo`, tu CUIT y un punto de venta (en homologación cualquier número sirve, por ejemplo 1).
+5. Verificá la conexión sin emitir nada:
+   ```
+   python3 check_ws.py
+   ```
+6. Probá `python3 main.py` en homologación. Las facturas de homologación no tienen validez fiscal.
+
+### Pasar a producción
+
+1. En ARCA, "Administración de Certificados Digitales": creá un alias, subí `certs/arca.csr` y descargá el certificado (guardalo como `certs/arca.crt`; si querés conservar el de homologación, usá otro nombre y apuntá `ARCA_CERT`).
+2. "Administrador de Relaciones de Clave Fiscal": nueva relación, servicio "Facturación Electrónica" (`wsfe`), representante: el alias del certificado.
+3. "Administración de puntos de venta y domicilios": creá un punto de venta nuevo del sistema "Factura Electrónica - Monotributo - Web Services". El punto de venta que usás en el portal no sirve para el web service.
+4. En `.env`: `ARCA_ENV=prod` y `ARCA_SALES_POINT=<el punto de venta nuevo>`.
+5. Corré `python3 check_ws.py` antes de facturar.
+
+### Notas
+
+- Cada factura emitida queda registrada en `invoices_log.csv` (número, monto, CAE, vencimiento del CAE).
+- El token de ARCA dura unas 12 horas y se guarda en `.arca_cache/`. No borres esa carpeta: ARCA no da un token nuevo mientras el anterior siga vigente.
+- Si ARCA rechaza una factura, el proceso se frena y muestra el motivo.
+- El web service no genera el PDF, solo devuelve el CAE. Las facturas aparecen en "Mis Comprobantes" de ARCA, pero si necesitás el PDF hay que generarlo aparte.
+
+## Requirements (backend RPA)
 
 Para poder correr el script, necesitamos:
 
@@ -48,8 +88,14 @@ Windows -> https://www.geeksforgeeks.org/how-to-install-pip-on-windows/?ref=rp
 Linux -> https://www.geeksforgeeks.org/how-to-install-pip-in-linux/?ref=rp
 
 ## Usage
+
+Con el venv activado, desde la carpeta del proyecto (o con la ruta completa a `main.py`):
+
 ```
-SCENARIO User open the terminal console
-THEN User goes into the folder where the script is placed `cd {folderPath}`
-THEN User runs the script `python3 factuD2.py`
+python3 main.py                        # facturas anónimas, pide el total
+python3 main.py 250000                 # facturas anónimas por un total de 250000
+python3 main.py 250000 --last-month    # igual, con el mes pasado como período
+python3 main.py --clients clients.csv  # una factura por fila del CSV
 ```
+
+El total se divide en facturas de hasta `INVOICING_LIMIT` (en `.env`). Antes de emitir se muestra un resumen agrupado y se pide confirmación.

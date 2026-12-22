@@ -1,6 +1,13 @@
 import datetime
 
 
+def get_month_bounds(date):
+    """First and last day of the month of `date`, as date objects."""
+    first = datetime.date(date.year, date.month, 1)
+    next_month = datetime.date(date.year + date.month // 12, date.month % 12 + 1, 1)
+    return first, next_month - datetime.timedelta(days=1)
+
+
 def get_start_and_end_of_month(date=datetime.datetime.now()):
     # Get the first day of the current month
     first_date = datetime.datetime(date.year, date.month, 1)
