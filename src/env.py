@@ -27,6 +27,10 @@ config = {
     "ARCA_INVOICE_TYPE": os.getenv("ARCA_INVOICE_TYPE", "11"),  # 11 = Factura C
     "ARCA_CACHE_DIR": _path("ARCA_CACHE_DIR", ".arca_cache"),
     "INVOICES_LOG": _path("INVOICES_LOG", "invoices_log.csv"),
+    # Google Sheet sync (optional: leave GSHEET_ID empty to disable)
+    "GSHEET_ID": os.getenv("GSHEET_ID"),
+    "GSHEET_TAB": os.getenv("GSHEET_TAB", "Invoices"),
+    "GOOGLE_SERVICE_ACCOUNT": _path("GOOGLE_SERVICE_ACCOUNT", "certs/google-service-account.json"),
 }
 
 arca_urls = {

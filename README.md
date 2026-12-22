@@ -46,6 +46,24 @@ Por ahora el backend `ws` emite **Factura C** (monotributo), concepto Servicios,
 - Si ARCA rechaza una factura, el proceso se frena y muestra el motivo.
 - El web service no genera el PDF, solo devuelve el CAE. Las facturas aparecen en "Mis Comprobantes" de ARCA, pero si necesitás el PDF hay que generarlo aparte.
 
+## Google Sheet sync (optional)
+
+Every approved **production** invoice is copied from `invoices_log.csv` to the "Invoices" tab of a Google Sheet after each run. The local log is written first, so a Google outage never loses a record: re-run `python3 sync_sheet.py` and it fills in whatever is missing (invoices already in the sheet are skipped).
+
+One-time setup:
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), create a project (e.g. `factu-d2`).
+2. Enable the **Google Sheets API** (APIs & Services > Library).
+3. Create a service account (APIs & Services > Credentials > Create credentials > Service account). No roles needed.
+4. In the service account, go to Keys > Add key > JSON, and save the file as `certs/google-service-account.json`.
+5. Share the spreadsheet with the service account email (`...@<project>.iam.gserviceaccount.com`) as **Editor**.
+6. In `.env`, set `GSHEET_ID` (the long ID in the sheet URL).
+7. Test with your homologación invoices in a separate tab, so the real one stays clean:
+   ```
+   python3 sync_sheet.py --env homo --tab "Invoices test"
+   ```
+   The tab is created if it doesn't exist. Delete it afterwards.
+
 ## Requirements (backend RPA)
 
 Para poder correr el script, necesitamos:

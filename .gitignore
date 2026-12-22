@@ -6,4 +6,4 @@ __pycache__
 .vscode
 certs/
 .arca_cache/
-invoices_log.csv
+invoices_log*.csv

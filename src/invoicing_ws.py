@@ -4,11 +4,10 @@ Drop-in replacement for InvoicingRPA: same log_in() / generate_invoice()
 interface, plus generate_invoices() to send a whole batch at once.
 """
 
-import csv
 import datetime
 from decimal import Decimal
-from pathlib import Path
 
+import invoice_log
 from env import arca_urls, config
 from errors import InvoicingError
 from utils import get_month_bounds
@@ -53,7 +52,6 @@ class InvoicingWS:
                 "A and B need the VAT breakdown."
             )
 
-        self.log_path = Path(config["INVOICES_LOG"])
         self.wsfe = None
 
     def log_in(self):
@@ -99,7 +97,20 @@ class InvoicingWS:
         for detail, result in zip(details, results):
             result["amount"] = detail["ImpTotal"]
             result["doc"] = detail["DocNro"]
-            self._log(result)
+            invoice_log.append(
+                {
+                    **result,
+                    "timestamp": datetime.datetime.now().isoformat(timespec="seconds"),
+                    "env": self.env,
+                    "sales_point": self.sales_point,
+                    "type": self.invoice_type,
+                    "amount": f"{result['amount']:.2f}",
+                    "issue_date": detail["CbteFch"],
+                    "period_from": detail["FchServDesde"],
+                    "period_to": detail["FchServHasta"],
+                    "messages": " | ".join(result["observations"] + result["errors"]),
+                }
+            )
             self._print(result)
 
         rejected = [r for r in results if r["result"] != "A"]
@@ -165,28 +176,3 @@ class InvoicingWS:
             print(f"  REJECTED  {number}  ${r['amount']:,.2f}")
         for message in r["observations"] + r["errors"]:
             print(f"      {message}")
-
-    def _log(self, r):
-        new_file = not self.log_path.exists()
-        with self.log_path.open("a", newline="") as f:
-            writer = csv.writer(f)
-            if new_file:
-                writer.writerow(
-                    ["timestamp", "env", "sales_point", "type", "number", "doc",
-                     "amount", "result", "cae", "cae_due", "messages"]
-                )
-            writer.writerow(
-                [
-                    datetime.datetime.now().isoformat(timespec="seconds"),
-                    self.env,
-                    self.sales_point,
-                    self.invoice_type,
-                    r["number"],
-                    r["doc"],
-                    f"{r['amount']:.2f}",
-                    r["result"],
-                    r["cae"],
-                    r["cae_due"],
-                    " | ".join(r["observations"] + r["errors"]),
-                ]
-            )

@@ -47,10 +47,15 @@ def issue_invoices(invoices):
             invoicer.generate_invoice({**invoice, "AMOUNT": str(int(amount)) if whole else str(amount)})
     else:
         from invoicing_ws import InvoicingWS
+        from sheet_sync import sync_quietly
 
         invoicer = InvoicingWS()
         invoicer.log_in()
-        invoicer.generate_invoices(invoices)
+        try:
+            invoicer.generate_invoices(invoices)
+        finally:
+            # Also after a rejection, so the approved ones get synced
+            sync_quietly(invoicer.env)
 
 
 def service_period(last_month):
