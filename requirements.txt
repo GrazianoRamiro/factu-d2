@@ -1,5 +1,12 @@
 python-dotenv
-selenium==4.9.0
-webdriver-manager
 pandas
 numpy
+# Web service backend
+zeep
+cryptography
+requests
+certifi
+gspread
+# RPA backend (only needed with INVOICING_BACKEND=rpa)
+selenium==4.9.0
+webdriver-manager

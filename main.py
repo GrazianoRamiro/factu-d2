@@ -1,36 +1,43 @@
+"""FactuD2
+
+  python3 main.py                        anonymous invoices, asks for the total
+  python3 main.py 250000                 anonymous invoices for a total of 250000
+  python3 main.py 250000 --last-month    same, with last month as the service period
+  python3 main.py --clients clients.csv  one invoice per row of the CSV
+"""
+
+import argparse
+import os
 import sys
 
-sys.path.append("./src")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "src"))
 
-from invoicing_service import InvoicingService
-
-
-def display_menu():
-    print("Please choose the invoicing method:")
-    print("1. Anonymous invoices")
-    print("2. Named invoices")
-    print("3. Exit")
-
-    choice = input("\nEnter the number of your choice: ")
-
-    return choice
+from invoicing_service import InvoicingError, InvoicingService  # noqa: E402
 
 
 def main():
-    while True:
-        user_choice = display_menu()
+    parser = argparse.ArgumentParser(
+        description="Issue invoices in ARCA.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=__doc__,
+    )
+    parser.add_argument("amount", nargs="?", help="total to invoice anonymously")
+    parser.add_argument(
+        "--last-month", action="store_true", help="use last month as the service period"
+    )
+    parser.add_argument("--clients", metavar="CSV", help="issue named invoices from a CSV")
+    args = parser.parse_args()
 
-        if user_choice == "1":
-            InvoicingService.anonymous_invoicing()
-            break
-        elif user_choice == "2":
-            InvoicingService.named_invoicing()
-            break
-        elif user_choice == "3":
-            print("Exiting...")
-            break
+    try:
+        if args.clients:
+            InvoicingService.named_invoicing(args.clients, args.last_month)
         else:
-            print("Invalid choice, please choose again.")
+            InvoicingService.anonymous_invoicing(args.amount, args.last_month)
+    except (InvoicingError, ValueError) as e:
+        sys.exit(f"\nError: {e}")
+    except KeyboardInterrupt:
+        sys.exit("\nAborted.")
 
 
-main()
+if __name__ == "__main__":
+    main()
