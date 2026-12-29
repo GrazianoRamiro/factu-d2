@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
@@ -14,6 +15,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 import invoice_log  # noqa: E402
 import invoicing_ws  # noqa: E402
 import sheet_sync  # noqa: E402
+import wsfe as wsfe_module  # noqa: E402
 from env import config  # noqa: E402
 from errors import InvoicingError  # noqa: E402
 from invoicing_service import parse_amount  # noqa: E402
@@ -124,6 +126,24 @@ class LostAnswer(Base):
         message, _ = self.issue(FakeWSFE(lose_answer=TimeoutError(), alter={"total": 999}))
         self.assertIn("confirms 0 of 3", message)
         self.assertEqual(invoice_log.read(), [])
+
+
+class ArcaErrors(unittest.TestCase):
+    def request(self, code):
+        error = SimpleNamespace(Code=code, Msg="message")
+        response = SimpleNamespace(FeDetResp=None, Errors=SimpleNamespace(Err=[error]))
+        with mock.patch.object(wsfe_module, "make_client") as make_client:
+            make_client.return_value.service.FECAESolicitar.return_value = response
+            wsfe_module.WSFE("wsdl", mock.MagicMock(), "20111111112").request_cae(1, 11, [{}])
+
+    def test_internal_errors_trigger_the_check(self):
+        for code in (500, 501, 502):
+            with self.subTest(code), self.assertRaises(wsfe_module.IncompleteResponse):
+                self.request(code)
+
+    def test_rejections_dont(self):
+        with self.assertRaises(wsfe_module.WSFEError):
+            self.request(10016)
 
 
 class LogFailure(Base):

@@ -22,8 +22,12 @@ def _observations(detail):
     return [f"{o.Code}: {o.Msg}" for o in (observations.Obs or [])]
 
 
+# ARCA's internal errors (application and database), as opposed to rejections
+INTERNAL_ERRORS = ("500:", "501:", "502:")
+
+
 class IncompleteResponse(Exception):
-    """ARCA answered without results or errors, so the invoices may exist."""
+    """ARCA failed or answered nothing useful, so the invoices may exist."""
 
 
 class WSFE:
@@ -105,9 +109,9 @@ class WSFE:
 
         if not responses:
             errors = _errors(r)
-            if errors:
+            if errors and not any(e.startswith(INTERNAL_ERRORS) for e in errors):
                 raise WSFEError("; ".join(errors))
-            raise IncompleteResponse("Empty response from WSFE")
+            raise IncompleteResponse("; ".join(errors) or "Empty response from WSFE")
 
         return [
             {
