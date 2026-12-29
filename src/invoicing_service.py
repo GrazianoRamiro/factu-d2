@@ -3,7 +3,7 @@ import os
 import re
 import sys
 from collections import Counter
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 import pandas as pd
 
@@ -28,16 +28,21 @@ def alert(text):
 
 
 def parse_amount(text):
-    """Accepts 250000, 250000.50, $250.000 or 250.000,50."""
+    """Accepts 250000, 250000.50, 250000,50, $250.000, 250.000,50 or 250,000.50.
+
+    Anything else is an error: guessing could change the amount 100 or 1000 times.
+    """
+    original = text
     text = str(text).strip().replace("$", "").replace(" ", "").replace("_", "")
     if re.fullmatch(r"\d{1,3}(\.\d{3})+(,\d{1,2})?", text):  # Argentine format
         text = text.replace(".", "").replace(",", ".")
-    else:
+    elif re.fullmatch(r"\d+,\d{1,2}", text):  # decimal comma, no thousands separator
+        text = text.replace(",", ".")
+    elif re.fullmatch(r"\d{1,3}(,\d{3})+(\.\d{1,2})?", text):  # 250,000.50
         text = text.replace(",", "")
-    try:
-        amount = Decimal(text)
-    except InvalidOperation:
-        raise InvoicingError(f"Not a valid amount: {text}")
+    elif not re.fullmatch(r"\d+(\.\d{1,2})?", text):
+        raise InvoicingError(f"Not a valid amount: {original}")
+    amount = Decimal(text)
     if amount <= 0:
         raise InvoicingError("The amount must be greater than 0")
     return amount.quantize(Decimal("0.01"))

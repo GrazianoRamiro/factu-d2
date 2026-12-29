@@ -5,6 +5,7 @@ interface, plus generate_invoices() to send a whole batch at once.
 """
 
 import datetime
+import time
 from decimal import Decimal
 
 import invoice_log
@@ -25,6 +26,13 @@ RECIPIENT_CONDITIONS = {
     1: 1,  # Responsable Inscripto
     3: 5,  # Consumidor Final
 }
+
+# Seconds to wait before each check of what ARCA issued after a lost answer
+RECOVERY_DELAYS = (0, 5, 15)
+
+
+class UnknownOutcome(InvoicingError):
+    """The answer was lost and ARCA doesn't confirm every invoice (yet)."""
 
 
 def _is_blank(value):
@@ -76,9 +84,22 @@ class InvoicingWS:
         invoices = list(invoices)
         batch_size = self.wsfe.max_per_request()
         results = []
+        self.issued = Decimal(0)
 
-        for start in range(0, len(invoices), batch_size):
-            results += self._issue_batch(invoices[start : start + batch_size])
+        try:
+            for start in range(0, len(invoices), batch_size):
+                results += self._issue_batch(invoices[start : start + batch_size])
+        except Exception as e:
+            if not self.issued:
+                raise
+            # Rerunning the same command would duplicate what was issued
+            total = sum(Decimal(str(i["AMOUNT"])) for i in invoices)
+            message = f"{e}\n\nIssued in this run: ${self.issued:,.2f} of ${total:,.2f}."
+            if self.issued == total:
+                message += " Nothing is missing, so don't run it again."
+            elif not isinstance(e, UnknownOutcome):
+                message += f" Don't repeat the full amount: ${total - self.issued:,.2f} is left."
+            raise InvoicingError(message) from e
 
         return results
 
@@ -92,26 +113,44 @@ class InvoicingWS:
             for i, invoice in enumerate(invoices)
         ]
 
-        results = self.wsfe.request_cae(self.sales_point, self.invoice_type, details)
+        lost_answer = "incomplete answer"
+        try:
+            results = self.wsfe.request_cae(self.sales_point, self.invoice_type, details)
+        except InvoicingError:
+            raise  # ARCA said no, nothing was issued
+        except (Exception, KeyboardInterrupt) as e:
+            # Timeout, dropped connection, Ctrl+C...: ARCA may have issued them
+            lost_answer = str(e) or type(e).__name__
+            results = self._recover(details, last, lost_answer)
 
+        unlogged = 0
         for detail, result in zip(details, results):
             result["amount"] = detail["ImpTotal"]
             result["doc"] = detail["DocNro"]
-            invoice_log.append(
-                {
-                    **result,
-                    "timestamp": datetime.datetime.now().isoformat(timespec="seconds"),
-                    "env": self.env,
-                    "sales_point": self.sales_point,
-                    "type": self.invoice_type,
-                    "amount": f"{result['amount']:.2f}",
-                    "issue_date": detail["CbteFch"],
-                    "period_from": detail["FchServDesde"],
-                    "period_to": detail["FchServHasta"],
-                    "messages": " | ".join(result["observations"] + result["errors"]),
-                }
+            if result["result"] == "A":
+                self.issued += Decimal(str(result["amount"]))
+            self._print(result)  # first, so the CAE is shown even if the log fails
+            try:
+                self._log(detail, result)
+            except Exception as e:
+                unlogged += 1
+                print(f"      NOT SAVED to the log: {e}")
+
+        if len(results) < len(details):
+            raise UnknownOutcome(
+                f"The connection failed while issuing invoices {last + 1} to "
+                f"{last + len(details)} ({lost_answer}).\n"
+                f"ARCA confirms {len(results)} of {len(details)}; the rest may still be processing.\n"
+                "Don't run it again yet. Wait a few minutes and run: python3 check_ws.py\n"
+                f"If the last authorized invoice is still {last + len(results)}, the rest weren't "
+                "issued. If it's higher, look in Mis Comprobantes before issuing anything else."
             )
-            self._print(result)
+
+        if unlogged:
+            raise InvoicingError(
+                f"{unlogged} invoice(s) couldn't be saved to {config['INVOICES_LOG']}, so they "
+                "won't reach the Google Sheet either. Copy the CAEs above by hand."
+            )
 
         rejected = [r for r in results if r["result"] != "A"]
         if rejected:
@@ -120,6 +159,56 @@ class InvoicingWS:
                 "See the messages above."
             )
         return results
+
+    def _recover(self, details, last, error):
+        """After a lost answer, asks ARCA which of `details` it issued.
+        Returns their results in order; fewer than `details` if some are missing."""
+        print(f"\nNo answer from ARCA ({error}). Checking what was issued, don't close this...")
+        found = []
+        for delay in RECOVERY_DELAYS:
+            try:
+                time.sleep(delay)
+                newest = self.wsfe.last_authorized(self.sales_point, self.invoice_type)
+                while len(found) < len(details) and last + len(found) < newest:
+                    detail = details[len(found)]
+                    result = self.wsfe.get_invoice(
+                        self.sales_point, self.invoice_type, detail["CbteDesde"]
+                    )
+                    if not self._is_same(detail, result):
+                        return found  # issued by something else, not by this run
+                    found.append(result)
+            except Exception as e:
+                print(f"  Couldn't check: {e}")
+            except KeyboardInterrupt:
+                break  # still log and report what was found
+            if len(found) == len(details):
+                break
+        return found
+
+    @staticmethod
+    def _is_same(detail, result):
+        return (
+            result["result"] == "A"
+            and round(Decimal(str(result["total"])), 2) == round(Decimal(str(detail["ImpTotal"])), 2)
+            and int(result["doc"]) == detail["DocNro"]
+            and result["issue_date"] == detail["CbteFch"]
+        )
+
+    def _log(self, detail, result):
+        invoice_log.append(
+            {
+                **result,
+                "timestamp": datetime.datetime.now().isoformat(timespec="seconds"),
+                "env": self.env,
+                "sales_point": self.sales_point,
+                "type": self.invoice_type,
+                "amount": f"{result['amount']:.2f}",
+                "issue_date": detail["CbteFch"],
+                "period_from": detail["FchServDesde"],
+                "period_to": detail["FchServHasta"],
+                "messages": " | ".join(result["observations"] + result["errors"]),
+            }
+        )
 
     def build_detail(self, invoice, number, today):
         amount = Decimal(str(invoice["AMOUNT"])).quantize(Decimal("0.01"))
