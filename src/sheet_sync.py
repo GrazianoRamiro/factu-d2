@@ -11,8 +11,9 @@ import invoice_log
 from env import config
 
 HEADERS = ["Issue date", "Period from", "Period to", "Invoice number", "Type",
-           "Recipient", "Amount", "CAE", "CAE due", "Synced at"]
+           "Recipient", "Amount", "CAE", "CAE due", "Synced at", "Source"]
 KEY_COLUMN = 4  # "Invoice number"
+SOURCE = "Web service"  # the history imported by hand uses "Web portal"
 INVOICE_TYPES = {"11": "Factura C", "6": "Factura B", "1": "Factura A"}
 
 
@@ -42,6 +43,7 @@ def to_sheet_row(row, synced_at):
         "'" + row["cae"],
         _iso(row["cae_due"]),
         synced_at,
+        SOURCE,
     ]
 
 
