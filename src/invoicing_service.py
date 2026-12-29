@@ -1,5 +1,7 @@
 import datetime
+import os
 import re
+import sys
 from collections import Counter
 from decimal import Decimal, InvalidOperation
 
@@ -16,6 +18,13 @@ CONDITIONS = {"1": "Responsable Inscripto", "3": "Consumidor Final"}
 
 def money(value):
     return f"${value:,.2f}"
+
+
+def alert(text):
+    """White on red in a terminal; plain text when piped or NO_COLOR is set."""
+    if sys.stdout.isatty() and not os.environ.get("NO_COLOR"):
+        return f"\033[1;97;41m{text}\033[0m"
+    return text
 
 
 def parse_amount(text):
@@ -80,13 +89,19 @@ def print_header(title, period_date):
     print(f"  Issue date     : {today:%d/%m/%Y}")
     print(f"  Issued through : {target}")
     if config["INVOICING_BACKEND"] != "rpa" and config["ARCA_ENV"] == "prod":
-        print("  ** PRODUCTION: these are real invoices **")
+        print("  " + alert(" ** PRODUCTION: these are real invoices ** "))
     print()
 
 
 def confirm(count, total):
-    answer = input(f"\nIssue {count} invoice(s) for {money(total)}? [Y/n]: ").strip().lower()
-    return answer in ("", "y", "yes", "s", "si")
+    # Real invoices can't be deleted, so there Enter alone means no.
+    # The RPA backend always works on the real portal.
+    real = config["INVOICING_BACKEND"] == "rpa" or config["ARCA_ENV"] == "prod"
+    options = "y/N" if real else "Y/n"
+    answer = input(f"\nIssue {count} invoice(s) for {money(total)}? [{options}]: ").strip().lower()
+    if not answer:
+        return not real
+    return answer in ("y", "yes", "s", "si")
 
 
 class InvoicingService:
