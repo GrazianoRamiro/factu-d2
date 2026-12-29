@@ -9,6 +9,7 @@ from pathlib import Path
 
 import invoice_log
 from env import config
+from errors import InvoicingError
 
 HEADERS = ["Issue date", "Period from", "Period to", "Invoice number", "Type",
            "Recipient", "Amount", "CAE", "CAE due", "Synced at", "Source"]
@@ -69,7 +70,13 @@ def _open_worksheet(tab):
 
 def sync(env="prod", tab=None):
     """Appends approved `env` invoices missing from the sheet. Returns how many."""
-    tab = tab or config["GSHEET_TAB"]
+    real_tab = config["GSHEET_TAB"]
+    if env != "prod" and (tab or real_tab).strip().lower() == real_tab.strip().lower():
+        raise InvoicingError(
+            f"Test invoices can't go to '{real_tab}'. Choose another tab, "
+            'for example: --tab "Invoices test"'
+        )
+    tab = tab or real_tab
     pending = [r for r in invoice_log.read() if r["env"] == env and r["result"] == "A"]
     if not pending:
         return 0

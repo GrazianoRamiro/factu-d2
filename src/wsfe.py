@@ -22,6 +22,10 @@ def _observations(detail):
     return [f"{o.Code}: {o.Msg}" for o in (observations.Obs or [])]
 
 
+class IncompleteResponse(Exception):
+    """ARCA answered without results or errors, so the invoices may exist."""
+
+
 class WSFE:
     def __init__(self, wsdl, wsaa, cuit):
         self.client = make_client(wsdl)
@@ -55,6 +59,31 @@ class WSFE:
         r = self._check(self.client.service.FECompTotXRequest(Auth=self._auth()))
         return int(r.RegXReq)
 
+    def get_invoice(self, sales_point, invoice_type, number):
+        """Looks up an invoice ARCA already has. Same keys as request_cae's
+        results, plus the data needed to check it's the one we sent."""
+        r = self._check(
+            self.client.service.FECompConsultar(
+                Auth=self._auth(),
+                FeCompConsReq={
+                    "CbteTipo": invoice_type,
+                    "CbteNro": number,
+                    "PtoVta": sales_point,
+                },
+            )
+        ).ResultGet
+        return {
+            "number": int(r.CbteDesde),
+            "result": r.Resultado,
+            "cae": r.CodAutorizacion or "",
+            "cae_due": r.FchVto or "",
+            "observations": _observations(r),
+            "errors": [],
+            "total": r.ImpTotal,
+            "doc": r.DocNro,
+            "issue_date": r.CbteFch,
+        }
+
     def request_cae(self, sales_point, invoice_type, details):
         """Asks for a CAE for each detail. Returns one result dict per detail,
         in the same order, and raises if ARCA rejects the whole request."""
@@ -75,7 +104,10 @@ class WSFE:
             responses = r.FeDetResp.FECAEDetResponse or []
 
         if not responses:
-            raise WSFEError("; ".join(_errors(r)) or "Empty response from WSFE")
+            errors = _errors(r)
+            if errors:
+                raise WSFEError("; ".join(errors))
+            raise IncompleteResponse("Empty response from WSFE")
 
         return [
             {

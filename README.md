@@ -44,6 +44,7 @@ Por ahora el backend `ws` emite **Factura C** (monotributo), concepto Servicios,
 - Cada factura emitida queda registrada en `invoices_log.csv` (número, monto, CAE, vencimiento del CAE).
 - El token de ARCA dura unas 12 horas y se guarda en `.arca_cache/`. No borres esa carpeta: ARCA no da un token nuevo mientras el anterior siga vigente.
 - Si ARCA rechaza una factura, el proceso se frena y muestra el motivo.
+- Si se corta la conexión mientras se emite, FactuD2 le consulta a ARCA qué facturas salieron y las registra. Si no puede confirmarlas todas, avisa: no vuelvas a correr el comando hasta revisar con `python3 check_ws.py`.
 - El web service no genera el PDF, solo devuelve el CAE. Las facturas aparecen en "Mis Comprobantes" de ARCA, pero si necesitás el PDF hay que generarlo aparte.
 
 ## Google Sheet sync (optional)
